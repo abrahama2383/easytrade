@@ -4,7 +4,10 @@ import (
 	"os"
 	"sync"
 
+	"go.opentelemetry.io/contrib/bridges/otelzap"
+	otellog "go.opentelemetry.io/otel/log/global"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"golang.org/x/term"
 )
 
@@ -21,7 +24,12 @@ func Get() *zap.Logger {
 		}
 		config.DisableStacktrace = true
 
-		logger = zap.Must(config.Build())
+		// Tee zap output to the OTel logs pipeline additively; the existing
+		// console output is preserved. No-op until a logger provider is set.
+		logger = zap.Must(config.Build(zap.WrapCore(func(core zapcore.Core) zapcore.Core {
+			otelCore := otelzap.NewCore("aggregator-service", otelzap.WithLoggerProvider(otellog.GetLoggerProvider()))
+			return zapcore.NewTee(core, otelCore)
+		})))
 	})
 	return logger
 }

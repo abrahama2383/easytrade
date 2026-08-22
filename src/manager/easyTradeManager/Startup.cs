@@ -7,6 +7,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.OpenApi.Models;
+using OpenTelemetry;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -52,7 +56,24 @@ namespace easyTradeManager
                 logOptions.AddSimpleConsole(consoleOptions => {
                     consoleOptions.TimestampFormat = "dd/MM/yy HH:mm:ss ";
                 });
+                // OpenTelemetry logs (Bluebox), added additively alongside the console logger.
+                logOptions.AddOpenTelemetry(otelLog => {
+                    otelLog.IncludeFormattedMessage = true;
+                    otelLog.IncludeScopes = true;
+                });
             });
+
+            // --- OpenTelemetry (Bluebox): traces + metrics, exported via env-configured OTLP.
+            // Endpoint/headers/service name/delta temporality all come from OTEL_* env vars.
+            services.AddOpenTelemetry()
+                .WithTracing(tracing => tracing
+                    .AddAspNetCoreInstrumentation()
+                    .AddHttpClientInstrumentation())
+                .WithMetrics(metrics => metrics
+                    .AddAspNetCoreInstrumentation()
+                    .AddHttpClientInstrumentation()
+                    .AddRuntimeInstrumentation())
+                .UseOtlpExporter();
         }
 
         // This method gets called by the runtime. Use this method to configure the HTTP request pipeline.

@@ -14,9 +14,16 @@ FROM eclipse-temurin:21.0.8_9-jre-alpine-3.22@sha256:990397e0495ac088ab6ee3d949a
 
 RUN addgroup --system --gid 3369 spring \
     && adduser --system --ingroup spring --uid 3369 spring
+# --- OpenTelemetry (Bluebox) ---
+# Bake the OpenTelemetry Java agent into the image. It is activated by the
+# -javaagent flag in CMD; all export config (endpoint, headers, service name,
+# traces/logs/metrics exporters, delta temporality) comes from OTEL_* env vars
+# set in compose.yaml (x-otel-common) / the deployment manifest.
+ADD --chmod=644 https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v2.10.0/opentelemetry-javaagent.jar /otel/opentelemetry-javaagent.jar
+
 USER spring:spring
 WORKDIR /home/spring
 
 COPY --from=build --chown=spring:spring ["/app/build/libs/*.jar", "app.jar"]
 
-CMD ["java", "-jar", "app.jar"]
+CMD ["java", "-javaagent:/otel/opentelemetry-javaagent.jar", "-jar", "app.jar"]

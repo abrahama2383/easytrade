@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"os"
 
 	"dynatrace.com/easytrade/pricing-service/services"
+	"dynatrace.com/easytrade/pricing-service/telemetry"
 	"dynatrace.com/easytrade/pricing-service/utils"
+	log "github.com/sirupsen/logrus"
 )
 
 func init() {
@@ -26,6 +29,18 @@ func init() {
 
 // @schemes	http
 func main() {
+	// Initialize OpenTelemetry (traces + metrics + logs). Config comes from
+	// OTEL_* env vars; a no-op when OTLP is not configured.
+	shutdown, err := telemetry.Setup(context.Background())
+	if err != nil {
+		log.WithError(err).Warn("OpenTelemetry setup failed; continuing without it")
+	}
+	defer func() {
+		if shutdown != nil {
+			_ = shutdown(context.Background())
+		}
+	}()
+
 	router := CreateRouter()
 	router.Run()
 }

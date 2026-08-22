@@ -1,2 +1,7 @@
 .vscode/*
 !.vscode/mcp.json
+
+# OpenTelemetry / Bluebox local secrets — never commit the ingest token.
+.env.otel
+.env.otel.local
+.env.local
