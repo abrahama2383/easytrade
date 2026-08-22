@@ -25,6 +25,24 @@ x-rabbit-vars: &rabbit-vars
   RABBITMQ_HOST: rabbitmq
   RABBITMQ_QUEUE: Trade_Data_Raw
 
+# OpenTelemetry export config shared by every instrumented service (traces + logs + metrics).
+# All values are non-secret and safe to commit EXCEPT the auth header:
+#   OTEL_EXPORTER_OTLP_HEADERS carries the ingest token and MUST come from the environment,
+#   never from a tracked file. Provide it before `docker compose up`, e.g.:
+#     export OTEL_EXPORTER_OTLP_HEADERS="Api-Token dt0c01.XXXX..."
+#   (see .env.otel.bluebox-template and README "OpenTelemetry" section for where to get the token).
+# Each service still sets its own OTEL_SERVICE_NAME below.
+x-otel-common: &otel-common
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-https://slr85207.live.dynatrace.com/api/v2/otlp}
+  OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+  OTEL_TRACES_EXPORTER: otlp
+  OTEL_METRICS_EXPORTER: otlp
+  OTEL_LOGS_EXPORTER: otlp
+  # Bluebox/Dynatrace direct OTLP ingest rejects cumulative metrics — always export delta.
+  OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: delta
+  OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-service.namespace=easytrade,deployment.environment=demo}
+
 services:
   db:
     <<: *default-service
@@ -38,6 +56,8 @@ services:
     depends_on:
       - db
     environment:
+      <<: *otel-common
+      OTEL_SERVICE_NAME: contentcreator
       MSSQL_CONNECTIONSTRING: *java-connection-string
 
   manager:
@@ -46,6 +66,8 @@ services:
     depends_on:
       - db
     environment:
+      <<: *otel-common
+      OTEL_SERVICE_NAME: manager
       MSSQL_CONNECTIONSTRING: *dotnet-connection-string
       PROXY_PREFIX: manager
 
@@ -56,9 +78,10 @@ services:
       - db
       - rabbitmq
     environment:
+      <<: [*otel-common, *rabbit-vars]
+      OTEL_SERVICE_NAME: pricing-service
       MSSQL_CONNECTIONSTRING: *go-connection-string
       PROXY_PREFIX: pricing-service
-      <<: *rabbit-vars
 
   broker-service:
     <<: *default-service
@@ -69,10 +92,11 @@ services:
       - pricing-service
       - feature-flag-service
     environment:
+      <<: [*otel-common, *feature-flag-service-env]
+      OTEL_SERVICE_NAME: broker-service
       ACCOUNTSERVICE_HOSTANDPORT: accountservice:8080
       PRICINGSERVICE_HOSTANDPORT: pricing-service:8080
       ENGINE_HOSTANDPORT: engine:8080
-      <<: *feature-flag-service-env
       PROXY_PREFIX: broker-service
       MSSQL_CONNECTIONSTRING: *dotnet-connection-string
 
@@ -104,6 +128,8 @@ services:
     depends_on:
       - db
     environment:
+      <<: *otel-common
+      OTEL_SERVICE_NAME: loginservice
       MSSQL_CONNECTIONSTRING: *dotnet-connection-string
       PROXY_PREFIX: loginservice
 
@@ -139,7 +165,8 @@ services:
       - loginservice
       - manager
     environment:
-      <<: *feature-flag-service-env
+      <<: [*otel-common, *feature-flag-service-env]
+      OTEL_SERVICE_NAME: offerservice
       LOGIN_SERVICE_PORT: 8080
       LOGIN_SERVICE_BASE_URL: loginservice
       MANAGER_BASE_URL: manager
@@ -149,6 +176,8 @@ services:
     <<: *default-service
     image: ${REGISTRY}/feature-flag-service:${TAG}
     environment:
+      <<: *otel-common
+      OTEL_SERVICE_NAME: feature-flag-service
       PROXY_PREFIX: feature-flag-service
 
   accountservice:
@@ -157,6 +186,8 @@ services:
     depends_on:
       - manager
     environment:
+      <<: *otel-common
+      OTEL_SERVICE_NAME: accountservice
       MANAGER_HOSTANDPORT: manager:8080
       PROXY_PREFIX: accountservice
 
@@ -166,6 +197,8 @@ services:
     depends_on:
       - broker-service
     environment:
+      <<: *otel-common
+      OTEL_SERVICE_NAME: engine
       BROKER_HOSTANDPORT: broker-service:8080
       PROXY_PREFIX: engine
 
@@ -176,10 +209,11 @@ services:
       - db
       - third-party-service
     environment:
+      <<: [*otel-common, *feature-flag-service-env]
+      OTEL_SERVICE_NAME: credit-card-order-service
       PROXY_PREFIX: credit-card-order-service
       MSSQL_CONNECTIONSTRING: *java-connection-string
       THIRD_PARTY_SERVICE_HOSTANDPORT: third-party-service:8080
-      <<: *feature-flag-service-env
       WORK_DELAY: 300
       WORK_RATE: 900
       JAVA_TOOL_OPTIONS: "-XX:-OmitStackTraceInFastThrow"
@@ -188,7 +222,8 @@ services:
     <<: *default-service
     image: ${REGISTRY}/third-party-service:${TAG}
     environment:
-      <<: *feature-flag-service-env
+      <<: [*otel-common, *feature-flag-service-env]
+      OTEL_SERVICE_NAME: third-party-service
       PROXY_PREFIX: third-party-service
       CREDIT_CARD_ORDER_SERVICE_HOSTANDPORT: credit-card-order-service:8080
       COURIER_DELAY: 400
@@ -202,6 +237,8 @@ services:
     depends_on:
       - offerservice
     environment:
+      <<: *otel-common
+      OTEL_SERVICE_NAME: aggregator-service
       OFFER_SERVICE_PROTOCOL: http
       OFFER_SERVICE_HOST: offerservice
       OFFER_SERVICE_PORT: 8080

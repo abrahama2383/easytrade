@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"math/rand/v2"
+	"net/http"
 	"sync"
 	"time"
 
@@ -13,13 +15,29 @@ import (
 	"dynatrace.com/easytrade/aggregator-service/offer"
 	"dynatrace.com/easytrade/aggregator-service/platform"
 	"dynatrace.com/easytrade/aggregator-service/signup"
+	"dynatrace.com/easytrade/aggregator-service/telemetry"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 const xmlProbability = 0.5
 
 func main() {
+	// Initialize OpenTelemetry before building the logger so the logger's OTel
+	// bridge picks up the configured logger provider. No-op if OTLP unconfigured.
+	shutdown, otelErr := telemetry.Setup(context.Background())
+	// Route outbound HTTP (calls to offerservice) through OTel instrumentation.
+	http.DefaultClient = &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
+
 	l := logger.GetSugar()
 	defer l.Sync()
+	if otelErr != nil {
+		l.Warnw("OpenTelemetry setup failed; continuing without it", "error", otelErr)
+	}
+	defer func() {
+		if shutdown != nil {
+			_ = shutdown(context.Background())
+		}
+	}()
 
 	c, err := config.LoadConfig()
 	if err != nil {

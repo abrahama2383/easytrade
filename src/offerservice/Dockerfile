@@ -23,4 +23,7 @@ RUN npm ci --omit=dev \
 
 COPY --chown=easytrade:easytrade --from=build ["app/dist", "./dist"]
 
-CMD [ "node", "./dist/src/app.js" ]
+# OpenTelemetry (Bluebox) bootstrap, preloaded before the app via --require.
+COPY --chown=easytrade:easytrade ["otel.js", "./"]
+
+CMD [ "node", "--require", "./otel.js", "./dist/src/app.js" ]

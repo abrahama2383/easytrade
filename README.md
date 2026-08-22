@@ -69,6 +69,61 @@ You should be able to access the app at `localhost:80` or simply `localhost`.
 
 > **NOTE:** Docker Compose V1 which came as a separate binary (`docker-compose`) will not work with this version. You can check this [guide](https://www.howtogeek.com/devops/how-to-upgrade-to-docker-compose-v2/) on how to upgrade.
 
+## OpenTelemetry
+
+easytrade's deployable services are instrumented with [OpenTelemetry](https://opentelemetry.io/)
+and export **traces, logs and metrics** over OTLP (`http/protobuf`) to a Bluebox /
+Dynatrace endpoint. Instrumentation is driven entirely by `OTEL_*` environment
+variables defined in `compose.yaml` / `compose.dev.yaml` (the `x-otel-common`
+anchor plus a per-service `OTEL_SERVICE_NAME`), so no endpoints or tokens live in
+source code.
+
+### Providing the ingest token
+
+The OTLP endpoint is non-secret and is committed. The **ingest token is not** —
+it is read from the `OTEL_EXPORTER_OTLP_HEADERS` environment variable and must
+never be committed. Get the token from the Bluebox Setup page (instrumentation
+step → **Reveal token**), then export it before starting the app:
+
+```bash
+export OTEL_EXPORTER_OTLP_HEADERS="Api-Token dt0c01.XXXXXXXX..."
+# optional overrides:
+# export OTEL_EXPORTER_OTLP_ENDPOINT="https://<your-env>.live.dynatrace.com/api/v2/otlp"
+# export OTEL_RESOURCE_ATTRIBUTES="service.namespace=easytrade,deployment.environment=demo"
+
+docker compose up            # prebuilt images
+./runDev.sh start-all        # or build-from-source dev stack (compose.dev.yaml)
+```
+
+A ready-to-copy reference lives in [`.env.otel.bluebox-template`](./.env.otel.bluebox-template).
+If `OTEL_EXPORTER_OTLP_ENDPOINT` is unset the services still start normally, just
+without exporting telemetry.
+
+### How each language is instrumented
+
+| Stack | Services | Mechanism |
+|---|---|---|
+| Java | accountservice, engine, contentcreator, credit-card-order-service, feature-flag-service, third-party-service | OpenTelemetry Java agent baked into the image, enabled via `-javaagent` (zero-code) |
+| .NET | loginservice, manager, broker-service | `AddOpenTelemetry()` + `UseOtlpExporter()` in the app, `AddRuntimeInstrumentation` for metrics |
+| Go | pricing-service, aggregator-service, problem-operator | Self-contained `telemetry` package (SDK + OTLP exporters + runtime metrics); `otelgin`/`otelhttp` middleware; logs bridged from logrus/zap |
+| Node.js | offerservice | `--require ./otel.js` preload (`@opentelemetry/sdk-node` auto-instrumentations + winston log bridge) |
+
+Metrics are exported with **delta** temporality
+(`OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta`) as required by
+Bluebox/Dynatrace direct OTLP ingest. Existing application logging (format,
+timestamps, sinks) is preserved — OTel log export is added alongside it.
+
+### Not covered
+
+- **calculationservice** (C++) is not OTel-instrumented in this pass — it already
+  ships with the Dynatrace OneAgent SDK for C, and migrating it to
+  `opentelemetry-cpp` is a larger, separate task.
+- **frontend** is a browser SPA served by nginx; browser RUM is a separate path
+  (no ingest tokens belong in the browser bundle).
+- The Kubernetes manifests (`kubernetes-manifests/`, `helm/`) still need the same
+  `OTEL_*` variables mirrored into their pod specs / values to export telemetry
+  when running on Kubernetes.
+
 ## Kubernetes instructions
 
 To deploy Easytrade in kubernetes you need to have:

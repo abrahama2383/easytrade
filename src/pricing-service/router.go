@@ -14,6 +14,9 @@ import (
 	log "github.com/sirupsen/logrus"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
+	"go.opentelemetry.io/contrib/bridges/otellogrus"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
+	otellog "go.opentelemetry.io/otel/log/global"
 )
 
 func Logger() gin.HandlerFunc {
@@ -35,8 +38,13 @@ func Logger() gin.HandlerFunc {
 }
 
 func CreateRouter() *gin.Engine {
+	// Bridge logrus records to the OTel logs pipeline additively (stdout output
+	// and format are preserved). No-op until a logger provider is configured.
+	log.AddHook(otellogrus.NewHook("pricing-service", otellogrus.WithLoggerProvider(otellog.GetLoggerProvider())))
+
 	router := gin.New()
 
+	router.Use(otelgin.Middleware("pricing-service"))
 	router.Use(cors.Default())
 	router.Use(gin.Recovery())
 	router.Use(Logger())

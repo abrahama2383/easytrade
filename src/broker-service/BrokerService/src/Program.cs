@@ -5,6 +5,10 @@ using EasyTrade.BrokerService.Helpers.Logging;
 using EasyTrade.BrokerService.ProblemPatterns.HighCpuUsage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi.Models;
+using OpenTelemetry;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -45,6 +49,24 @@ builder.Services.AddTransient<HighCpuUsageMiddleware>();
 
 // Add HTTP client used to connect to other services
 builder.Services.AddHttpClient();
+
+// --- OpenTelemetry (Bluebox): traces + metrics, exported via env-configured OTLP.
+// Endpoint/headers/service name/delta temporality all come from OTEL_* env vars.
+builder.Services.AddOpenTelemetry()
+    .WithTracing(tracing => tracing
+        .AddAspNetCoreInstrumentation()
+        .AddHttpClientInstrumentation())
+    .WithMetrics(metrics => metrics
+        .AddAspNetCoreInstrumentation()
+        .AddHttpClientInstrumentation()
+        .AddRuntimeInstrumentation())
+    .UseOtlpExporter();
+// OpenTelemetry logs, added additively alongside the existing custom console logger.
+builder.Logging.AddOpenTelemetry(otelLog =>
+{
+    otelLog.IncludeFormattedMessage = true;
+    otelLog.IncludeScopes = true;
+});
 
 var app = builder.Build();
 
